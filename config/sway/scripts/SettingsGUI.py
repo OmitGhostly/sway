@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """sway-dots settings window: network (Wi-Fi, Ethernet, IP and DNS, VPN, proxy), Bluetooth, sound, displays
-(resolution, refresh rate, orientation, scale, layout), appearance (window/terminal opacity, gaps, tiling, bar),
+(resolution, refresh rate, orientation, scale, layout), appearance (style: Monochrome or Classic sway, window/terminal/Settings window opacity, gaps, outline, tiling, bar),
 accent colour, wallpaper (and a slideshow), terminal themes, mouse (touchpad gestures, cursor) and keybindings.
 
   SettingsGUI.py            open the settings window
@@ -88,7 +88,8 @@ def load_settings():
     if not isinstance(data, dict):
         data = {}
     # a hand-edited or damaged file must never crash the login-time apply: wrong types are dropped
-    for key in ("mouse", "monitors", "opacity", "gaps", "bar", "cursor", "apps", "keybinds", "themes", "colors", "tiling", "sound",
+    for key in ("mouse", "monitors", "opacity", "gaps", "border", "style", "bar", "cursor", "apps", "keybinds", "themes", "colors",
+                "tiling", "sound",
                 "terminal_font", "gestures", "network", "proxy"):
         if key in data and not isinstance(data[key], dict):
             del data[key]
@@ -145,7 +146,7 @@ def sanitize_settings(data):
 
     def opacity(c):
         out = {}
-        for k in ("active", "inactive", "terminal"):
+        for k in ("active", "inactive", "terminal", "settings"):
             v = _num(c.get(k), -1e9, 1e9)
             if v is not None and 20 <= v <= 100:      # out of range = damaged: use the default, not the extreme
                 out[k] = v
@@ -162,6 +163,26 @@ def sanitize_settings(data):
         v = _num(c.get("corners"), 0, CORNERS_MAX)
         if v is not None:
             out["corners"] = v
+        return out
+
+    def border(c):
+        v = _num(c.get("width"), 0, BORDER_MAX)
+        return {"width": v} if v is not None else {}
+
+    def style(c):
+        out = {}
+        if c.get("name") in dict(STYLES):
+            out["name"] = c["name"]
+        if isinstance(c.get("saved"), dict):        # each style's own opacity, gaps and outline
+            out["saved"] = {}
+            for nm, snap in c["saved"].items():
+                if nm in dict(STYLES) and isinstance(snap, dict):
+                    sub = sanitize_settings({k: snap[k] for k in STYLE_KEYS if isinstance(snap.get(k), dict)})
+                    out["saved"][nm] = {k: v for k, v in sub.items() if k in STYLE_KEYS and v}
+        if isinstance(c.get("lines"), dict):        # Monochrome's own lines, kept while Classic replaces them
+            pats = {k: pat for k, _f, pat, _m, _c in STYLE_LINES}
+            out["lines"] = {k: v for k, v in c["lines"].items()
+                            if k in pats and isinstance(v, str) and len(v) < 200 and re.fullmatch(pats[k], v)}
         return out
 
     def bar(c):
@@ -253,7 +274,7 @@ def sanitize_settings(data):
     def gnome_apps(c):
         return {"dark": c["dark"]} if isinstance(c.get("dark"), bool) else {}
 
-    for key, fn in (("mouse", mouse), ("monitors", monitors), ("opacity", opacity), ("gaps", gaps), ("bar", bar),
+    for key, fn in (("mouse", mouse), ("monitors", monitors), ("opacity", opacity), ("gaps", gaps), ("bar", bar), ("border", border), ("style", style),
                     ("gnome_apps", gnome_apps),
                     ("cursor", cursor), ("apps", apps), ("keybinds", keybinds), ("themes", themes), ("colors", colors), ("tiling", tiling), ("sound", sound), ("terminal_font", terminal_font),
                     ("gestures", gestures), ("network", network), ("proxy", proxy)):
@@ -873,7 +894,7 @@ def apply_cursor(settings):
 # ------------------------------------------------------------------ window opacity
 # The windows you are not in are made see-through by AutoTiling.py (sway's "opacity" command: plain sway and SwayFX
 # alike); it reads these values from settings.json. With SwayFX the windows also get the effects (sway_effects).
-OPACITY_DEFAULT = {"active": 100, "inactive": 95, "terminal": 95}
+OPACITY_DEFAULT = {"active": 100, "inactive": 95, "terminal": 95, "settings": 100}
 GHOSTTY_CONF = os.path.join((os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")), "ghostty", "config")
 KITTY_CONF = os.path.join((os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")), "kitty", "kitty.conf")
 
@@ -932,6 +953,9 @@ def sway_effects(settings):
     """The SwayFX commands for the saved look: rounded corners (Settings > Appearance), shadows, blur behind
     see-through windows, the windows you are not in a little dimmed, and the bar's blurred background
     (Settings > Appearance > Bar background). Effects.sh sends them; plain sway does not know them."""
+    if style_name(settings) == "classic":       # (Classic sway: sway as it comes - no corners, shadows, blur or dimming)
+        return ('corner_radius 0; shadows disable; blur disable; default_dim_inactive 0.0; '
+                'layer_effects "waybar" "blur disable"')
     gp = settings.get("gaps") if isinstance(settings.get("gaps"), dict) else {}
     try:
         level = min(CORNERS_MAX, max(0, int(gp.get("corners", CORNERS_DEFAULT))))
@@ -1226,6 +1250,62 @@ def apply_gaps(settings, reload=False):
     run(["swaymsg", "gaps inner all set %d; gaps outer all set %d; smart_gaps %s" % (inner, outer, smart)])
 
 
+# ------------------------------------------------------------------ window outline (the border around every window)
+# The outline is the sway border: the focused window's in the accent colour, the others dark. Three lines of the sway
+# config set its width: default_border, default_floating_border and the "for_window [all]" rule that also gives it
+# to apps that ask for none (AutoTiling.py reads that rule too, to put it back the same width). 0 = no outline.
+BORDER_MAX = 20                   # the slider: 0 (none) ... 20 px
+BORDER_DEFAULT = 3
+BORDER_LINES = (r"^([ \t]*for_window[ \t]+\[all\][ \t]+border[ \t]+)(pixel|normal)([ \t]+)(\d+)(?=[ \t]*$)",
+                r"^([ \t]*default_border[ \t]+)(pixel|normal)([ \t]+)(\d+)(?=[ \t]*$)",
+                r"^([ \t]*default_floating_border[ \t]+)(pixel|normal)([ \t]+)(\d+)(?=[ \t]*$)")
+
+
+def border_width_now():
+    """The outline width in the sway config now (its for_window [all] rule, else default_border), else the default."""
+    try:
+        with open(I3_CONFIG) as f:
+            text = f.read()
+    except OSError:
+        return BORDER_DEFAULT
+    for pat in BORDER_LINES[:2]:
+        m = re.search(pat, text, re.M)
+        if m:
+            return min(BORDER_MAX, int(m.group(4)))
+    return BORDER_DEFAULT
+
+
+def apply_border(settings):
+    """Settings > Appearance > Window outline: write the width into the sway config and reload it (for new windows),
+    then give it to the windows open now - all of them, then each app rule of the config again (mpv / vlc: none).
+    Style Classic sway puts a title bar on top of it (border normal), like sway out of the box."""
+    cfg = settings.get("border") or {}
+    if "width" not in cfg or not os.path.exists(I3_CONFIG):
+        return
+    try:
+        width = min(BORDER_MAX, max(0, int(cfg["width"])))
+    except (TypeError, ValueError):
+        return
+    kind = "normal" if style_name(settings) == "classic" else "pixel"
+    with open(I3_CONFIG) as f:
+        text = orig = f.read()
+    for pat in BORDER_LINES:
+        text = re.sub(pat, lambda m: m.group(1) + kind + m.group(3) + str(width), text, flags=re.M)
+    if text == orig:
+        return
+    if DRY:
+        print("write %s: window outline %d px (%s)" % (I3_CONFIG, width, kind))
+        return
+    with open(I3_CONFIG + ".i3tmp", "w") as f:
+        f.write(text)
+    os.replace(I3_CONFIG + ".i3tmp", I3_CONFIG)
+    rules = re.findall(r"^[ \t]*for_window[ \t]+(\[[^\]\n]*\])[ \t]+border[ \t]+(pixel[ \t]+\d+|none|normal(?:[ \t]+\d+)?)"
+                       r"[ \t]*$", text, re.M)
+    run(["swaymsg", "reload"])                 # (new windows: sway reads the width again; open windows keep theirs)
+    run(["swaymsg", "; ".join(["[all] border %s %d" % (kind, width)] +
+                             ["%s border %s" % (crit, how) for crit, how in rules if crit.replace(" ", "") != "[all]"])])
+
+
 # ------------------------------------------------------------------ rounded window corners (SwayFX)
 CORNERS_MAX = 10                  # the slider: 0 = square corners ... 10 = very round
 CORNER_PX = 2                     # pixels of corner radius per step (the shipped look, 8 px, is step 4)
@@ -1243,6 +1323,120 @@ def apply_corners(settings, restart=False):
     """Rounded window corners (SwayFX's corner_radius; 0 = square): sent with the other effects."""
     if restart:
         apply_effects(settings)
+
+
+# ------------------------------------------------------------------ style (Appearance > Style)
+# Monochrome is this desktop's own look. Classic sway is sway as it comes: title bars in sway's blue and grey, its
+# own bar at the top (swaybar, plain text), SUPER+D as a bar across the top, no gaps, square corners, nothing
+# see-through, and none of SwayFX's effects (corners, shadows, blur, dimming: sway_effects). Each style keeps its own
+# opacity, gaps, corners and outline (settings "style" > "saved"), so switching back gives you yours again.
+# STYLE_LINES are the sway config lines Classic changes: (name, file, the line's pattern, Monochrome's line as shipped,
+# Classic's line). The Monochrome line that was there is kept when Classic replaces it, and put back when you switch
+# back. Sway's own bar is in ~/.config/sway/bar-classic.conf, which the sway config reads (empty for Monochrome).
+STYLES = [("monochrome", "Monochrome"), ("classic", "Classic sway")]
+STYLE_KEYS = ("opacity", "gaps", "border")
+STYLE_DEFAULTS = {
+    "monochrome": {"opacity": dict(OPACITY_DEFAULT), "gaps": dict(GAPS_DEFAULT, corners=CORNERS_DEFAULT),
+                   "border": {"width": BORDER_DEFAULT}},
+    "classic": {"opacity": {"active": 100, "inactive": 100, "terminal": 100, "settings": 100},
+                "gaps": {"inner": 0, "outer": 0, "smart": False, "corners": 0}, "border": {"width": 2}}}
+_CLIENT = r"(?:[ \t]+[$#][A-Za-z0-9_]+){1,5}[ \t]*"
+STYLE_LINES = [
+    ("font", I3_CONFIG, r"^font[ \t]+[^\n]{1,120}$", "font pango:FantasqueSansM Nerd Font Mono 10",
+     "font pango:monospace 10"),
+    ("rofi", I3_CONFIG, r"^set[ \t]+\$rofi_cfg[ \t]+[~/A-Za-z0-9_.-]+[ \t]*$",
+     "set $rofi_cfg ~/.config/sway/rofi/config.rasi", "set $rofi_cfg ~/.config/sway/rofi/config-classic.rasi"),
+    ("client.focused", I3_CONFIG, r"^client\.focused" + _CLIENT + "$",
+     "client.focused          $accent $accent    $black  $accent   $accent",
+     "client.focused          #4c7899 #285577 #ffffff #2e9ef4 #285577"),
+    ("client.focused_inactive", I3_CONFIG, r"^client\.focused_inactive" + _CLIENT + "$",
+     "client.focused_inactive $line   $dark      $grey   $line     $line",
+     "client.focused_inactive #333333 #5f676a #ffffff #484e50 #5f676a"),
+    ("client.unfocused", I3_CONFIG, r"^client\.unfocused" + _CLIENT + "$",
+     "client.unfocused        $line   $black     $grey   $line     $line",
+     "client.unfocused        #333333 #222222 #888888 #292d2e #222222"),
+    ("client.urgent", I3_CONFIG, r"^client\.urgent" + _CLIENT + "$",
+     "client.urgent           $grey   $grey      $black  $grey     $grey",
+     "client.urgent           #2f343a #900000 #ffffff #900000 #900000"),
+    ("client.placeholder", I3_CONFIG, r"^client\.placeholder" + _CLIENT + "$",
+     "client.placeholder      $black  $black     $grey   $black    $black",
+     "client.placeholder      #000000 #0c0c0c #ffffff #000000 #0c0c0c")]
+SWAYBAR_CONF = os.path.join(CONFIG_DIR, "bar-classic.conf")
+SWAYBAR_NONE = ("# Sway's own bar, for Settings > Appearance > Style: Classic sway. The Settings window writes it; with the\n"
+                "# Monochrome style it stays empty (Waybar is the bar then).\n")
+
+
+def style_name(settings):
+    """The style chosen in Appearance > Style (Monochrome unless Classic sway was picked)."""
+    name = (settings.get("style") or {}).get("name")
+    return name if name in dict(STYLES) else "monochrome"
+
+
+def swaybar_conf(settings):
+    """bar-classic.conf: sway's own bar as sway's default config has it (at the top, its colours, the workspace
+    numbers, plain text on the right) for Classic sway; empty for Monochrome."""
+    if style_name(settings) != "classic":
+        return SWAYBAR_NONE
+    out = [SWAYBAR_NONE.splitlines()[0], "bar {", "    id sway-dots-classic", "    position top",
+           '    status_command exec "$HOME/.config/sway/scripts/SwaybarStatus.py" --classic',
+           "    strip_workspace_name yes"]
+    out += ["    output %s" % m for m in bar_choice(settings).get("monitors", []) if re.match(r"^[A-Za-z0-9_.:-]+$", m)]
+    out += ["    colors {", "        statusline #ffffff", "        background #323232",
+            "        inactive_workspace #32323200 #32323200 #5c5c5c", "    }", "}"]
+    return "\n".join(out) + "\n"
+
+
+def apply_style(settings):
+    """Put the chosen style's lines into the sway config (STYLE_LINES): Classic's lines, keeping the ones they replace
+    in settings["style"]["lines"]; Monochrome's lines back (those kept, else the shipped ones). A line someone changed
+    by hand to something else is left alone. Sway's own bar: bar-classic.conf. Then sway reloads; the effects follow
+    (sway_effects, sent by Effects.sh) and Waybar is stopped or started (apply_bar). Returns True when a file changed."""
+    classic = style_name(settings) == "classic"
+    kept = (settings.setdefault("style", {})).setdefault("lines", {})
+    changed = []
+    try:
+        with open(I3_CONFIG) as f:
+            text = f.read()
+    except OSError:
+        text = None
+    new = text
+    for key, _path, pat, mono, cl in STYLE_LINES:
+        m = re.search(pat, new, re.M) if new is not None else None
+        if not m:
+            continue
+        line = m.group(0)
+        if classic:
+            want = cl
+            if line != cl:
+                kept[key] = line
+        elif line == cl:
+            back = kept.get(key)
+            want = back if isinstance(back, str) and back != cl and re.fullmatch(pat, back) else mono
+        else:
+            continue                                    # (already Monochrome's, or your own)
+        if line != want:
+            new = new[:m.start()] + want + new[m.end():]
+    files = []
+    if new is not None and new != text:
+        files.append((I3_CONFIG, new))
+    try:
+        with open(SWAYBAR_CONF) as f:
+            bar_now = f.read()
+    except OSError:
+        bar_now = None
+    if bar_now != swaybar_conf(settings):
+        files.append((SWAYBAR_CONF, swaybar_conf(settings)))
+    for path, body in files:
+        if DRY:
+            print("write %s: style %s" % (path, "Classic sway" if classic else "Monochrome"))
+            continue
+        with open(path + ".swaytmp", "w") as f:
+            f.write(body)
+        os.replace(path + ".swaytmp", path)
+        changed.append(path)
+    if changed and not FILES_ONLY:
+        run(["swaymsg", "reload"])
+    return bool(changed or (DRY and files))
 
 
 # ------------------------------------------------------------------ colour theme (accent colour for everything)
@@ -2268,7 +2462,10 @@ def write_bar_files(settings):
 def bar_env(settings):
     """Shell assignments for waybar/launch.sh (the icon font, for the scripts that put a bigger icon in an item)."""
     m = bar_metrics(bar_choice(settings)["size"])
-    return "BAR_ICON_FONT=%s\nBAR_STYLE=%s" % (shlex.quote(m["icon_font"]), shlex.quote(bar_choice(settings)["style"]))
+    # (BAR_KIND: Appearance > Style: Classic sway has sway's own bar, so Waybar is not started)
+    return "BAR_ICON_FONT=%s\nBAR_STYLE=%s\nBAR_KIND=%s" % (shlex.quote(m["icon_font"]),
+                                                          shlex.quote(bar_choice(settings)["style"]),
+                                                          "swaybar" if style_name(settings) == "classic" else "waybar")
 
 
 # ------------------------------------------------------------------ bar pictures (settings window)
@@ -3882,8 +4079,8 @@ def refresh_files(settings):
     global FILES_ONLY
     FILES_ONLY = True
     failed = []
-    for step in (apply_cursor, apply_opacity, apply_themes, apply_terminal_font, apply_colors, apply_gnome_apps, apply_gaps,
-                 apply_corners, apply_apps, apply_gestures, apply_mouse, write_bar_files):
+    for step in (apply_cursor, apply_opacity, apply_themes, apply_terminal_font, apply_colors, apply_gnome_apps, apply_style,
+                 apply_gaps, apply_border, apply_corners, apply_apps, apply_gestures, apply_mouse, write_bar_files):
         try:
             step(settings)
         except Exception as e:  # noqa: BLE001 - one bad setting must not stop the others
@@ -3900,8 +4097,8 @@ def refresh_files(settings):
 def apply_all(settings):
     """Apply every saved setting. One failing step is reported but never stops the others."""
     for step in (apply_mouse, apply_cursor, apply_monitors, apply_opacity, apply_themes, apply_terminal_font, apply_colors,
-                 apply_gnome_apps, apply_gaps, apply_corners, apply_apps, apply_sound, apply_gestures,
-                 apply_wallcycle):
+                 apply_gnome_apps, apply_style, apply_gaps, apply_border, apply_corners, apply_apps, apply_sound,
+                 apply_gestures, apply_wallcycle):
         try:
             step(settings)
         except Exception as e:  # noqa: BLE001 - login must not break on a bad setting
@@ -4130,6 +4327,27 @@ def css_for(accent=ACCENT_DEFAULT):
     return CSS_TEMPLATE.replace("@A@", c["A"]).replace("@S@", c["S"]).replace("@G@", ghost).encode()
 
 
+def see_through_css(pct):
+    """This window see-through (Appearance > Settings window, 20-100 %): its own black at that opacity, the boxes
+    inside it clear (each solid layer would add up: two 70 % layers look 91 %), the cards, lists and fields as faint
+    tints of it. Only the background: the text stays solid. Only the main window (class see-through): its dialogs
+    stay solid. Rows and buttons keep their hover / selected colours (:not() leaves those states alone)."""
+    if pct >= 100:
+        return b""
+    w = "window.see-through "
+    clear = ["notebook", "notebook > stack", "scrolledwindow", "viewport", "stack", "list", ".sidebar scrolledwindow",
+             ".sidebar viewport", ".sidebar list", ".listcard scrolledwindow", ".listcard viewport",
+             "list row:not(:selected):not(:hover)", "treeview.view:not(:selected):not(:hover)",
+             "treeview header button:not(:hover)", "combobox button *"]
+    tint = {".sidebar": 0.035, ".card": 0.05, ".listcard": 0.05, ".segmented": 0.05, ".canvas": 0.04,
+            "entry": 0.07, "combobox button": 0.07, "button.pmode:not(:checked)": 0.04, "button.wall": 0.04,
+            ".mon-off": 0.06}
+    css = ["window.see-through { background-color: rgba(0, 0, 0, %.2f); }" % (max(20, min(100, pct)) / 100.0),
+           ", ".join(w + c for c in clear) + " { background-color: transparent; }"]
+    css += ["%s%s { background-color: rgba(255, 255, 255, %.3f); }" % (w, c, a) for c, a in tint.items()]
+    return "\n".join(css).encode()
+
+
 def launch_gui(confirm=True, tab=None):
     import gi
     gi.require_version("Gtk", "3.0")
@@ -4162,6 +4380,22 @@ def launch_gui(confirm=True, tab=None):
         Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     win = Gtk.Window(title="Settings")
+    # see-through (Appearance > Settings window): a window with an alpha channel, when sway shows what is behind it
+    # (SwayFX also blurs it); where it cannot, it stays solid
+    see = {"ok": False, "prov": Gtk.CssProvider()}
+    try:
+        scr_ = win.get_screen()
+        if scr_.is_composited() and scr_.get_rgba_visual() is not None:
+            win.set_visual(scr_.get_rgba_visual())
+            see["ok"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    win.get_style_context().add_class("see-through")
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), see["prov"], Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def set_see_through(pct):
+        see["prov"].load_from_data(see_through_css(pct if see["ok"] else 100))
+    set_see_through(int(((settings.get("opacity") or {}).get("settings", OPACITY_DEFAULT["settings"]))))
     # fit the screen the pointer is on: on a small or scaled screen (e.g. a 1440x900 laptop) the buttons must
     # stay visible
     try:
@@ -4827,6 +5061,22 @@ def launch_gui(confirm=True, tab=None):
 
     # ---------------- appearance tab
     ap = page()
+    st_title = Gtk.Label(label="Style", xalign=0)
+    st_title.get_style_context().add_class("title")
+    ap.pack_start(st_title, False, False, 0)
+    style_combo = Gtk.ComboBoxText()
+    for sid, slabel in STYLES:
+        style_combo.append(sid, slabel)
+    style_combo.set_active_id(style_name(settings))
+    style_state = {"cur": style_name(settings),
+                   "saved": json.loads(json.dumps((settings.get("style") or {}).get("saved") or {}))}
+    ap.pack_start(row("Style", style_combo), False, False, 0)
+    ap.pack_start(dim("Monochrome is this desktop's own look. Classic sway is sway as it comes: title bars in sway's blue "
+                      "and grey, sway's own bar at the top, SUPER+D as a bar across the top, no gaps, square corners, "
+                      "nothing see-through and no SwayFX effects. Each style keeps its own opacity, gaps, corners and "
+                      "outline below, so switching back gives you yours again. The Bar settings are Monochrome's. "
+                      "Press Apply to switch."), False, False, 0)
+    ap.pack_start(Gtk.Separator(), False, False, 6)
     t = Gtk.Label(label="Window opacity", xalign=0)
     t.get_style_context().add_class("title")
     ap.pack_start(t, False, False, 0)
@@ -4848,11 +5098,16 @@ def launch_gui(confirm=True, tab=None):
     ap.pack_start(row("Unfocused windows", op_inactive), False, False, 0)
     op_terminal = pct_scale(op.get("terminal", OPACITY_DEFAULT["terminal"]))
     ap.pack_start(row("Terminal background", op_terminal), False, False, 0)
+    op_settings = pct_scale(op.get("settings", OPACITY_DEFAULT["settings"]))
+    op_settings.connect("value-changed", lambda sc: set_see_through(int(sc.get_value())))
+    ap.pack_start(row("Settings window", op_settings), False, False, 0)
     ap.pack_start(dim("100% is fully solid; lower is more see-through. Set the unfocused value lower than the "
-                      "focused one to make the window you are using stand out. The terminal slider only changes the "
-                      "background of Ghostty and kitty (the text stays sharp); it adds to the window values above. "
+                      "focused one to make the window you are using stand out. The terminal and Settings window "
+                      "sliders only change the background of Ghostty and kitty, or of this window (the text stays "
+                      "sharp; this window shows it as you drag); they add to the window values above. "
                       "Video players and fullscreen windows stay solid; SUPER+CTRL+O makes one window see-through by "
-                      "hand, SUPER+ALT+O turns all of it off."),
+                      "hand, SUPER+ALT+O turns all of it off."
+                      + ("" if see["ok"] else " (This window cannot be see-through here.)")),
                   False, False, 0)
 
     # gaps section (same tab)
@@ -4891,9 +5146,48 @@ def launch_gui(confirm=True, tab=None):
         corner_sc.set_value(corners_level())
     corner_sc.connect("format-value", lambda _s, v: "%d" % v)
     ap.pack_start(row("Rounded corners", corner_sc), False, False, 0)
+    border_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, BORDER_MAX, 1)
+    border_sc.set_digits(0)
+    border_sc.set_value_pos(Gtk.PositionType.RIGHT)
+    try:
+        border_sc.set_value(int((settings.get("border") or {})["width"]))
+    except (KeyError, TypeError, ValueError):
+        border_sc.set_value(border_width_now())
+    border_sc.connect("format-value", lambda _s, v: "%d px" % v)
+    ap.pack_start(row("Window outline", border_sc), False, False, 0)
+
+    def style_values():
+        """What the sliders show now: the current style's own opacity, gaps, corners and outline."""
+        return {"opacity": {"active": int(op_active.get_value()), "inactive": int(op_inactive.get_value()),
+                            "terminal": int(op_terminal.get_value()), "settings": int(op_settings.get_value())},
+                "gaps": {"inner": int(gap_inner.get_value()), "outer": int(gap_outer.get_value()),
+                         "smart": gap_smart.get_active(), "corners": int(corner_sc.get_value())},
+                "border": {"width": int(border_sc.get_value())}}
+
+    def on_style(combo):
+        """Another style: keep this one's values, show the other one's (its own from before, else its defaults)."""
+        new = combo.get_active_id() or "monochrome"
+        if new == style_state["cur"]:
+            return
+        style_state["saved"][style_state["cur"]] = style_values()
+        v = {k: dict(STYLE_DEFAULTS[new][k], **((style_state["saved"].get(new) or {}).get(k) or {}))
+             for k in STYLE_KEYS}
+        op_active.set_value(v["opacity"]["active"])
+        op_inactive.set_value(v["opacity"]["inactive"])
+        op_terminal.set_value(v["opacity"]["terminal"])
+        op_settings.set_value(v["opacity"]["settings"])
+        gap_inner.set_value(v["gaps"]["inner"])
+        gap_outer.set_value(v["gaps"]["outer"])
+        gap_smart.set_active(bool(v["gaps"]["smart"]))
+        corner_sc.set_value(v["gaps"]["corners"])
+        border_sc.set_value(v["border"]["width"])
+        style_state["cur"] = new
+    style_combo.connect("changed", on_style)
     ap.pack_start(dim("0 px = windows touch (no gap). Turning \"No gaps for a lone window\" on makes a single window "
                       "fill the screen; changing it reloads sway (your windows stay open). Rounded corners: 0 is square, "
-                      "10 is very round - it needs SwayFX (plain sway draws square corners)."), False, False, 0)
+                      "10 is very round - it needs SwayFX (plain sway draws square corners). Window outline: the frame "
+                      "around every window (the one you are using in your accent colour); 1 px is a hairline, 20 px is "
+                      "very thick, 0 is none."), False, False, 0)
 
     # window tiling section (same tab)
     ap.pack_start(Gtk.Separator(), False, False, 6)
@@ -6902,13 +7196,18 @@ def launch_gui(confirm=True, tab=None):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         show_now(path)
         status.set_text("Wallpaper: %s" % os.path.basename(path))
+        if wc_on.get_active():                          # (picked by hand: it stays - Wallpaper.sh turns the slideshow off)
+            wc_on.set_active(False)
+            settings.setdefault("wallpaper", {})["enabled"] = False
+            wc_saved["v"] = wallcycle_choice(settings)
+            status.set_text("Wallpaper: %s - the slideshow is off now, so it stays" % os.path.basename(path))
 
     # the pictures of a folder, as a grid: a click uses one right away
     pick_t = Gtk.Label(label="Pick a wallpaper", xalign=0)
     pick_t.get_style_context().add_class("title")
     wlp.pack_start(pick_t, False, False, 0)
     wlp.pack_start(dim("Click a picture to use it right away - the same as SUPER+W. It stays your wallpaper after a "
-                       "restart (unless the slideshow below is on)."), False, False, 0)
+                       "restart: picking one turns the slideshow below off."), False, False, 0)
     browse = Gtk.FileChooserButton(title="Show the pictures of a folder", action=Gtk.FileChooserAction.SELECT_FOLDER)
     if os.path.isdir(WALL_DIR):
         browse.set_filename(WALL_DIR)
@@ -7151,8 +7450,14 @@ def launch_gui(confirm=True, tab=None):
         if cur_combo.get_active_id():
             settings["cursor"] = {"theme": cur_combo.get_active_id(), "size": int(cur_size.get_active_id())}
             safe("cursor", apply_cursor, settings)
+        old_style = style_name(settings)
+        new_style = style_combo.get_active_id() or "monochrome"
+        st_saved = {k: v for k, v in style_state["saved"].items() if k != new_style}
+        settings["style"] = {"name": new_style, "saved": st_saved,
+                             "lines": (settings.get("style") or {}).get("lines") or {}}
+        safe("style", apply_style, settings)
         settings["opacity"] = {"active": int(op_active.get_value()), "inactive": int(op_inactive.get_value()),
-                               "terminal": int(op_terminal.get_value())}
+                               "terminal": int(op_terminal.get_value()), "settings": int(op_settings.get_value())}
         safe("opacity", apply_opacity, settings, restart=True)
         picked = {k: f() for k, f in theme_pick.items() if f()}
         if picked:
@@ -7173,6 +7478,8 @@ def launch_gui(confirm=True, tab=None):
         settings["gaps"] = {"inner": int(gap_inner.get_value()), "outer": int(gap_outer.get_value()),
                             "smart": gap_smart.get_active(), "corners": int(corner_sc.get_value())}
         safe("gaps", apply_gaps, settings, reload=True)
+        settings["border"] = {"width": int(border_sc.get_value())}
+        safe("window outline", apply_border, settings)
         settings["apps"] = dict(app_new)
         safe("apps", apply_apps, settings)
         settings["tiling"] = {"mode": tiling_mode.get_active_id() or "dwindle"}
@@ -7216,7 +7523,7 @@ def launch_gui(confirm=True, tab=None):
         if wifi_tray_icon(settings) != old_icon:
             safe("Wi-Fi icon", apply_net_applet, settings, restart=True)
         new_choice = bar_choice(settings)
-        if new_choice != old_choice:               # only restart the bar when its settings actually changed
+        if new_choice != old_choice or style_name(settings) != old_style:               # only restart the bar when its settings actually changed
             safe("bar", apply_bar, settings,
                  blur_changed=(new_choice["bg_mode"] == "blur") != (old_choice["bg_mode"] == "blur"))
         before = snapshot_monitors()
@@ -7451,6 +7758,14 @@ def main(argv):
         except OSError as e:                            # the bar still starts (with the files written last time)
             print("sway settings: could not write the bar's files in %s: %s" % (WAYBAR_DIR, e), file=sys.stderr)
         print(bar_env(settings))
+        return 0
+    if "--wallcycle-off" in argv:                      # Wallpaper.sh: a wallpaper picked by hand stays
+        s = load_settings()
+        if isinstance(s.get("wallpaper"), dict) and s["wallpaper"].get("enabled"):
+            s["wallpaper"]["enabled"] = False
+            save_settings(s)
+        s.setdefault("wallpaper", {})["enabled"] = False
+        apply_wallcycle(s)
         return 0
     if "--effects" in argv:                             # for Effects.sh: the SwayFX commands for the saved look
         print(sway_effects(load_settings()))

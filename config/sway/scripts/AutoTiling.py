@@ -196,13 +196,37 @@ def is_window(con):
         and ("shell" in con or con.get("app_id") is not None or con.get("window"))
 
 
+_ring = {"at": -1e9, "ring": ("pixel", RING_WIDTH)}
+
+
+def ring_width(cmd):
+    """The ring as the sway config gives it: (kind, width) from `for_window [all] border pixel 3`, else from
+    `default_border pixel N` (Settings > Appearance > Window outline writes both, 0 = no ring; the Classic sway style
+    has "normal": a title bar on top). Read again at most every few seconds."""
+    now = time.monotonic()
+    if now - _ring["at"] < 5:
+        return _ring["ring"]
+    cfg = cmd.request(GET_CONFIG)
+    text = cfg.get("config", "") if isinstance(cfg, dict) else ""
+    ring = ("pixel", RING_WIDTH)
+    for pattern in (r"^[ \t]*for_window[ \t]+\[all\][ \t]+border[ \t]+(pixel|normal)[ \t]+(\d+)[ \t]*$",
+                    r"^[ \t]*default_border[ \t]+(pixel|normal)[ \t]+(\d+)[ \t]*$"):
+        found = re.findall(pattern, text, re.M)
+        if found and 0 <= int(found[-1][1]) <= 100:
+            ring = (found[-1][0], int(found[-1][1]))
+            break
+    _ring.update(at=now, ring=ring)
+    return ring
+
+
 def keep_ring(cmd, con):
-    """Put the border back on a window that drew its own instead (see the top of this file)."""
+    """Put the border back on a window that drew its own instead (see the top of this file), as the config says.
+    With no ring at all (0), a window without one is right."""
     if not is_window(con) or con.get("border") not in ("none", "csd"):
         return
-    width = con.get("current_border_width")
-    width = width if isinstance(width, int) and 1 <= width <= 20 else RING_WIDTH
-    cmd.request(RUN_COMMAND, "[con_id=%d] border pixel %d" % (con["id"], width))
+    kind, width = ring_width(cmd)
+    if width > 0 or kind == "normal":
+        cmd.request(RUN_COMMAND, "[con_id=%d] border %s %d" % (con["id"], kind, width))
 
 
 def workspace_names(cmd):

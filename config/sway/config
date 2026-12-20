@@ -432,6 +432,8 @@ include ~/.config/sway/outputs.conf
 include ~/.config/sway/gestures.conf
 # the wallpaper (Wallpaper.sh writes it, so it is still there after a reload)
 include ~/.config/sway/wallpaper.conf
+# sway's own bar for Settings > Appearance > Style: Classic sway (empty with Monochrome, where Waybar is the bar)
+include ~/.config/sway/bar-classic.conf
 # the mouse cursor's theme and size (Settings > Mouse > Mouse cursor)
 include ~/.config/sway/cursor.conf
 

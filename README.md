@@ -1,6 +1,6 @@
 # sway
 
-Monochrome sway desktop on Wayland, with SwayFX's rounded corners, blur and shadows where your distro can get it, and a Settings window (`SUPER + ALT + M`) for network (Wi-Fi, Ethernet, IP and DNS, VPN, proxy), Bluetooth, sound, displays and brightness, power modes (power saver, balanced, performance), the wallpaper (and a wallpaper slideshow), the look (bar styles, a 12- or 24-hour clock, window opacity, corners, gaps) and the keys. The bar is [Waybar](https://github.com/Alexays/Waybar), the cursor [Capitaine Cursors](assets/cursors).
+Monochrome sway desktop on Wayland, with SwayFX's rounded corners, blur and shadows where your distro can get it, and a Settings window (`SUPER + ALT + M`) for network (Wi-Fi, Ethernet, IP and DNS, VPN, proxy), Bluetooth, sound, displays and brightness, power modes (power saver, balanced, performance), the wallpaper (and a wallpaper slideshow), the look (bar styles, a 12- or 24-hour clock, window opacity, corners, gaps, the window outline, how see-through the Settings window is, and a Classic sway style: sway's own title bars, bar and dmenu-style launcher, one click back to Monochrome) and the keys. The bar is [Waybar](https://github.com/Alexays/Waybar), the cursor [Capitaine Cursors](assets/cursors).
 
 ## Install on Linux
 
@@ -34,11 +34,19 @@ Your keyboard layout, key repeat and touchpad tapping are in `~/.config/sway/inp
 
 ## Updates
 
-After a system update (`pacman -Syu`, `dnf upgrade`, `apt upgrade`) you get a notification when a newer version of this config is on GitHub. Nothing changes until you install it:
+To update to the newest version, run:
 
 ```bash
 swaydots-update
 ```
+
+After a system update (`sudo pacman -Syu`, `sudo dnf upgrade`, `sudo apt upgrade`) you also get a notification when a newer version of this config is on GitHub. Nothing changes until you install it. To have the system update install it by itself instead, run this once:
+
+```bash
+swaydots-update --auto-install
+```
+
+`swaydots-update --notify-only` goes back to just the notification.
 
 What you set in the Settings window is kept, and so are `input.conf`, `outputs.conf` and your wallpaper. Other files you edited by hand in `~/.config` (the Ghostty config, the sway config...) are replaced, and `swaydots-update --undo` puts back the version from before. Your own Ghostty settings belong in `~/.config/ghostty-local.conf`: Ghostty reads it last, and updates never touch it.
 
@@ -47,7 +55,16 @@ What you set in the Settings window is kept, and so are `input.conf`, `outputs.c
 | `swaydots-update --check` | only say whether there is a newer version |
 | `swaydots-update --status` | the installed version, and a newer one if there is |
 | `swaydots-update --undo` | go back to the config from before the last update |
+| `swaydots-update --auto-install` / `--notify-only` | system updates install a newer version by themselves / only tell you |
 | `swaydots-update --off` / `--on` | no more checks after system updates / checks again |
+
+If your shell says `swaydots-update: command not found`, try `~/.local/bin/swaydots-update` (that folder is not on your PATH). If that is missing too, your install is older than the updater, so update by installing again:
+
+```bash
+git clone --depth 1 https://github.com/OmitGhostly/sway.git sway-new
+cd sway-new
+./install.sh
+```
 
 ## Uninstall
 

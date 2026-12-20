@@ -31,6 +31,8 @@ elif [ -f "$state/bar-env" ]; then
 fi
 eval "$bar_env"
 export BAR_ICON_FONT          # (Caffeine.sh draws its mug in it)
+# (Settings > Appearance > Style: Classic sway has sway's own bar - bar-classic.conf - instead of Waybar)
+[ "${BAR_KIND:-waybar}" = swaybar ] && exit 0
 
 config="$dir/config.jsonc"
 # the workspaces: written by BarWorkspaces.py (once now, so the bar starts with them; then whenever they change).

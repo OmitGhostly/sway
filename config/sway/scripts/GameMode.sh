@@ -15,5 +15,6 @@ else
   "$s/Effects.sh" --off
   pkill -USR1 -f "AutoTiling.py" 2>/dev/null           # (it sees game mode: every window solid)
   pkill -x waybar 2>/dev/null
+  swaymsg -q 'bar sway-dots-classic mode invisible' 2>/dev/null   # (Settings > Appearance > Style: Classic sway's own bar)
   notify-send -u low -i "$icon" "Game mode" "on"
 fi
