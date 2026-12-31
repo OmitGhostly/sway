@@ -91,7 +91,7 @@ cd sway-new
 |---|---|
 | `SUPER + D` | App launcher (rofi) |
 | `SUPER + Enter` | Open terminal |
-| `SUPER + E` | File manager |
+| `SUPER + E` | File manager (yazi, in the terminal) |
 | `SUPER + B` | Open default browser |
 | `SUPER + C` | SSH session manager |
 | `SUPER + H` | Help / cheat sheet |
@@ -137,6 +137,23 @@ cd sway-new
 | `CTRL + ALT + Delete` | Exit / power menu |
 | `SUPER + SHIFT + C` | Reload sway config |
 | `SUPER + SHIFT + R` | Reload sway config (windows stay where they are) |
+
+### Screenshots
+
+| Key | Action |
+|---|---|
+| `SUPER + Print` | Screenshot now |
+| `SUPER + SHIFT + Print` | Screenshot (area) |
+| `SUPER + CTRL + Print` | Screenshot in 5s |
+| `SUPER + CTRL + SHIFT + Print` | Screenshot in 10s |
+| `ALT + Print` | Screenshot active window |
+| `SUPER + SHIFT + S` | Screenshot + annotate |
+| `SUPER + F6` | Screenshot now (F6) |
+| `SUPER + SHIFT + F6` | Screenshot area (F6) |
+| `SUPER + CTRL + F6` | Screenshot in 5s (F6) |
+| `SUPER + ALT + F6` | Screenshot in 10s (F6) |
+| `ALT + F6` | Screenshot active window (F6) |
+| `ALT + SHIFT + S` | Region screenshot |
 
 ### Windows
 
@@ -199,6 +216,35 @@ cd sway-new
 | `SUPER + CTRL + F10` | Workspace to right monitor |
 | `SUPER + CTRL + F11` | Workspace to upper monitor |
 | `SUPER + CTRL + F12` | Workspace to lower monitor |
+
+### Media
+
+| Key | Action |
+|---|---|
+| `Volume up key` | Volume up |
+| `Volume down key` | Volume down |
+| `ALT + Volume up key` | Volume up (precise) |
+| `ALT + Volume down key` | Volume down (precise) |
+| `Mute key` | Toggle mute |
+| `Mic mute key` | Toggle mic mute |
+| `Play key` | Play/pause |
+| `Pause key` | Pause |
+| `Next track key` | Next track |
+| `Previous track key` | Previous track |
+| `Stop key` | Stop |
+| `Brightness up key` | Brightness up |
+| `Brightness down key` | Brightness down |
+| `CTRL + ALT + =` | Brightness up (kbd) |
+| `CTRL + ALT + -` | Brightness down (kbd) |
+| `CTRL + ALT + Numpad +` | Brightness up (numpad) |
+| `CTRL + ALT + Numpad -` | Brightness down (numpad) |
+| `Keyboard light up key` | Keyboard backlight up |
+| `Keyboard light down key` | Keyboard backlight down |
+| `Keyboard light key` | Keyboard backlight cycle |
+| `Touchpad key` | Toggle touchpad |
+| `Wi-Fi key` | Airplane mode |
+| `Airplane key` | Airplane mode (rfkill key) |
+| `Sleep key` | Sleep |
 
 ## Files
 
